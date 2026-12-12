@@ -39,7 +39,7 @@ export function FilterBar({
           key={mod.slug}
           variant={activeModifier === mod.slug ? "default" : "outline"}
           size="sm"
-          onClick={() => onSelectModifier(mod.slug === activeModifier ? null : mod.slug)}
+          onClick={() => onSelectModifier(mod.slug)}
           className="shrink-0 rounded-full px-4 gap-1.5"
         >
           <mod.icon className="size-3.5" weight="fill" />

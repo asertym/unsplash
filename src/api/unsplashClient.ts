@@ -39,31 +39,20 @@ export async function searchPhotos(
   query: string,
   page: number,
   perPage: number,
-  orientation?: "portrait" | "landscape"
+  orientation?: "portrait" | "landscape",
+  signal?: AbortSignal
 ): Promise<{ data: UnsplashSearchResult | null; error: unknown }> {
   const result = await unsplash.GET("/search/photos", {
     params: {
       query: { query, page, per_page: perPage, ...(orientation ? { orientation } : {}) },
     },
+    ...(signal ? { signal } : {}),
   });
   if (result.error) return { data: null, error: result.error };
   return { data: result.data as unknown as UnsplashSearchResult, error: null };
 }
 
-export async function getTopicPhotos(
-  topicSlug: string,
-  page: number,
-  perPage: number
-): Promise<{ data: UnsplashSearchResult | null; error: unknown }> {
-  const result = await unsplash.GET("/topics/{topicSlug}/photos", {
-    params: {
-      path: { topicSlug },
-      query: { page, per_page: perPage },
-    },
-  });
-  if (result.error) return { data: null, error: result.error };
-  return { data: result.data as unknown as UnsplashSearchResult, error: null };
-}
+
 
 export async function getPhotoDetail(
   photoId: string

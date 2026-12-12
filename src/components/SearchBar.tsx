@@ -5,10 +5,9 @@ import { X } from "@phosphor-icons/react";
 
 interface SearchBarProps {
   onSearch: (query: string) => void;
-  loading: boolean;
 }
 
-export function SearchBar({ onSearch, loading }: SearchBarProps) {
+export function SearchBar({ onSearch }: SearchBarProps) {
   const [query, setQuery] = useState("");
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -50,7 +49,6 @@ export function SearchBar({ onSearch, loading }: SearchBarProps) {
         onKeyDown={handleKeyDown}
         placeholder="Search wallpapers..."
         className="pl-9 pr-10 h-10 rounded-xl bg-card border-border/60 shadow-sm focus-visible:ring-2 focus-visible:ring-ring/40"
-        disabled={loading}
       />
       {query && (
         <Button

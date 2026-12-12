@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import { useTheme } from "next-themes";
@@ -12,45 +12,43 @@ import { Button } from "@/components/ui/button";
 import { Heart, Image, Sun, Moon } from "@phosphor-icons/react";
 import { useUnsplash } from "@/hooks/useUnsplash";
 import { useFavorites } from "@/hooks/useFavorites";
+import type { UnsplashPhoto } from "@/api/unsplashClient";
 import { useSettingsStore, loadSettings, type Orientation } from "@/store/settings";
-import { openUrl } from "@tauri-apps/plugin-opener";
+
 import { invoke } from "@tauri-apps/api/core";
 
 function App() {
 	const { paginationMode, orientation, setOrientation, saveFolder } =
 		useSettingsStore();
 	const { theme, setTheme } = useTheme();
-	const { photos, loading, error, hasMore, search, loadMore } = useUnsplash();
-	const { isFavorite, toggleFavorite, favorites, getFavoritePhotos } =
+	const { photos, loading, error, hasMore, query, search, loadMore } =
+		useUnsplash();
+	const { favorites, loading: favLoading, isFavorite, toggleFavorite, removeFavorite } =
 		useFavorites();
-	const [lightboxPhoto, setLightboxPhoto] = useState<(typeof photos)[0] | null>(
-		null,
-	);
+	const [lightboxPhoto, setLightboxPhoto] = useState<UnsplashPhoto | null>(null);
 	const [favoritesOpen, setFavoritesOpen] = useState(false);
-	const [favoritePhotos, setFavoritePhotos] = useState<typeof photos>([]);
-	const [favLoading, setFavLoading] = useState(false);
 	const [activeModifier, setActiveModifier] = useState<string | null>(null);
-	const queryRef = useRef("");
+	// -1 means the lightbox was opened from a source outside the grid
+	// (favorites), where prev/next don't apply.
 	const [lightboxIndex, setLightboxIndex] = useState(-1);
 
 	const handleSearch = useCallback(
 		(query: string) => {
 			setActiveModifier(null);
-			queryRef.current = query;
 			search(query, true);
 		},
 		[search],
 	);
 
 	const buildQuery = (slug: string | null) =>
-		[queryRef.current, slug].filter(Boolean).join(" ");
+		[query, slug].filter(Boolean).join(" ");
 
 	const handleSelectModifier = useCallback(
 		(slug: string | null) => {
 			setActiveModifier(slug === activeModifier ? null : slug);
 			search(buildQuery(slug), true);
 		},
-		[activeModifier, search],
+		[activeModifier, search, query],
 	);
 
 	const handleOrientationChange = useCallback(
@@ -58,7 +56,7 @@ function App() {
 			setOrientation(o);
 			search(buildQuery(activeModifier), true);
 		},
-		[setOrientation, activeModifier, search],
+		[setOrientation, activeModifier, search, query],
 	);
 
 	const handleLoadMore = useCallback(() => {
@@ -66,7 +64,7 @@ function App() {
 	}, [loadMore]);
 
 	const handleOpenLightbox = useCallback(
-		(photo: (typeof photos)[0]) => {
+		(photo: UnsplashPhoto) => {
 			setLightboxPhoto(photo);
 			setLightboxIndex(photos.findIndex((p) => p.id === photo.id));
 		},
@@ -74,35 +72,26 @@ function App() {
 	);
 
 	const handleLightboxPrev = useCallback(() => {
-		setLightboxIndex((i) => {
-			const next = i - 1;
-			if (next >= 0) {
-				setLightboxPhoto(photos[next]);
-				return next;
-			}
-			return i;
-		});
-	}, [photos]);
+		if (lightboxIndex <= 0) return;
+		setLightboxPhoto(photos[lightboxIndex - 1]);
+		setLightboxIndex(lightboxIndex - 1);
+	}, [photos, lightboxIndex]);
 
 	const handleLightboxNext = useCallback(() => {
-		setLightboxIndex((i) => {
-			const next = i + 1;
-			if (next < photos.length) {
-				setLightboxPhoto(photos[next]);
-				return next;
-			}
-			return i;
-		});
-	}, [photos]);
+		if (lightboxIndex < 0 || lightboxIndex >= photos.length - 1) return;
+		setLightboxPhoto(photos[lightboxIndex + 1]);
+		setLightboxIndex(lightboxIndex + 1);
+	}, [photos, lightboxIndex]);
 
 	const handleCloseLightbox = useCallback(() => {
 		setLightboxPhoto(null);
+		setLightboxIndex(-1);
 	}, []);
 
 	const handleToggleFavorite = useCallback(
-		(id: string) => {
-			toggleFavorite(id);
-			const wasFav = isFavorite(id);
+		(photo: UnsplashPhoto) => {
+			toggleFavorite(photo);
+			const wasFav = isFavorite(photo.id);
 			toast(wasFav ? "Removed from favorites" : "Added to favorites", {
 				description: wasFav
 					? "Photo removed from your collection"
@@ -112,9 +101,7 @@ function App() {
 		[isFavorite, toggleFavorite],
 	);
 
-	const handleOpenInBrowser = useCallback(async (url: string) => {
-		await openUrl(url);
-	}, []);
+
 
 	const handleSave = useCallback(async () => {
 		if (!lightboxPhoto) return;
@@ -132,25 +119,6 @@ function App() {
 		}
 	}, [lightboxPhoto, saveFolder]);
 
-	const handleOpenFavorites = useCallback(async () => {
-		setFavoritesOpen(true);
-		setFavLoading(true);
-		try {
-			const favs = await getFavoritePhotos();
-			setFavoritePhotos(favs);
-		} finally {
-			setFavLoading(false);
-		}
-	}, [getFavoritePhotos]);
-
-	const handleRemoveFavorite = useCallback(
-		(id: string) => {
-			toggleFavorite(id);
-			setFavoritePhotos((prev) => prev.filter((p) => p.id !== id));
-		},
-		[toggleFavorite],
-	);
-
 	useEffect(() => {
 		if (error) {
 			toast.error("Error", { description: error });
@@ -166,14 +134,13 @@ function App() {
 
 	// Update window title with current search query
 	useEffect(() => {
-		const q = queryRef.current || "";
-		document.title = q ? `${q} · Unsplash Wallpapers` : "Unsplash Wallpapers";
-	}, [queryRef]);
+		document.title = query ? `${query} · Unsplash Wallpapers` : "Unsplash Wallpapers";
+	}, [query]);
 
 	return (
 		<div className="bg-background min-h-screen">
 			<header className="top-0 z-40 sticky bg-background/80 backdrop-blur-xl border-border/60 border-b">
-				<div className="flex items-center gap-4 mx-auto px-4 py-3 max-w-screen-2xl">
+				<div className="flex items-center gap-4 px-4 py-3">
 					<div className="flex items-center gap-2 shrink-0">
 						<div className="flex justify-center items-center bg-linear-to-br from-purple-500 to-pink-500 rounded-lg size-8">
 							<Image className="size-4 text-white" weight="fill" />
@@ -181,13 +148,13 @@ function App() {
 						<span className="hidden sm:block font-bold text-lg">Unsplash</span>
 					</div>
 
-					<SearchBar onSearch={handleSearch} loading={loading} />
+					<SearchBar onSearch={handleSearch} />
 
 					<div className="flex items-center gap-2 ml-auto">
 						<Button
 							variant="ghost"
 							size="icon"
-							onClick={handleOpenFavorites}
+							onClick={() => setFavoritesOpen(true)}
 							className="relative">
 							<Heart className="size-4" weight="light" />
 							{favorites.length > 0 && (
@@ -209,7 +176,7 @@ function App() {
 				</div>
 			</header>
 
-			<main className="mx-auto px-4 py-6 max-w-screen-2xl">
+			<main className="px-4 py-6">
 				<FilterBar
 					activeModifier={activeModifier}
 					onSelectModifier={handleSelectModifier}
@@ -253,21 +220,22 @@ function App() {
 				isFavorite={lightboxPhoto ? isFavorite(lightboxPhoto.id) : false}
 				onClose={handleCloseLightbox}
 				onToggleFavorite={handleToggleFavorite}
-				onOpenInBrowser={handleOpenInBrowser}
 				onSave={handleSave}
 				onPrev={lightboxIndex > 0 ? handleLightboxPrev : undefined}
 				onNext={
-					lightboxIndex < photos.length - 1 ? handleLightboxNext : undefined
+					lightboxIndex >= 0 && lightboxIndex < photos.length - 1
+						? handleLightboxNext
+						: undefined
 				}
 			/>
 
 			<FavoritesPanel
 				open={favoritesOpen}
 				onOpenChange={setFavoritesOpen}
-				photos={favoritePhotos}
+				photos={favorites}
 				loading={favLoading}
 				onOpenLightbox={handleOpenLightbox}
-				onRemove={handleRemoveFavorite}
+				onRemove={removeFavorite}
 			/>
 
 			<Toaster />

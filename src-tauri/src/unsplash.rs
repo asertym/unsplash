@@ -24,11 +24,9 @@ pub async fn get_favorites() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn save_favorites(ids: Vec<String>) -> Result<(), String> {
+pub async fn save_favorites(data: String) -> Result<(), String> {
     let dir = get_app_data_dir()?;
-    let path = dir.join(FAVORITES_FILE);
-    let json = serde_json::to_string_pretty(&ids).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())?;
+    fs::write(dir.join(FAVORITES_FILE), data).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -49,7 +47,13 @@ fn sanitize_filename(name: &str) -> String {
 /// Returns the full path of the saved file.
 #[tauri::command]
 pub async fn save_photo(url: String, filename: String, dest_dir: Option<String>) -> Result<String, String> {
-    let bytes = reqwest::get(&url)
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("Download failed: {e}"))?;
+    let bytes = client
+        .get(&url)
+        .send()
         .await
         .map_err(|e| format!("Download failed: {e}"))?
         .bytes()
@@ -77,8 +81,20 @@ pub async fn get_settings() -> Result<serde_json::Value, String> {
 #[tauri::command]
 pub async fn save_settings(settings: serde_json::Value) -> Result<(), String> {
     let dir = get_app_data_dir()?;
-    let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-    fs::write(dir.join(SETTINGS_FILE), json).map_err(|e| e.to_string())?;
+    let path = dir.join(SETTINGS_FILE);
+    // Merge so callers can persist a single key without wiping the rest.
+    let mut merged = match fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str::<serde_json::Value>(&content)
+            .unwrap_or_default(),
+        Err(_) => serde_json::Value::Object(Default::default()),
+    };
+    if let (Some(obj), Some(incoming)) = (merged.as_object_mut(), settings.as_object()) {
+        for (key, value) in incoming {
+            obj.insert(key.clone(), value.clone());
+        }
+    }
+    let json = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| e.to_string())?;
     Ok(())
 }
 

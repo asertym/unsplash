@@ -8,111 +8,64 @@ export function useUnsplash() {
   const [photos, setPhotos] = useState<UnsplashPhoto[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
+  const [query, setQuery] = useState("");
 
-  const queryRef = useRef("");
-  const loadedPagesRef = useRef(new Set<number>());
-  const searchRef = useRef<((query: string, reset?: boolean, pageOverride?: number) => Promise<void>) | null>(null);
+  // Page is a ref, not state: it only drives requests, never renders.
+  const pageRef = useRef(1);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const search = useCallback(async (query: string, reset = false, pageOverride?: number) => {
+  const search = useCallback(async (q: string, reset: boolean) => {
+    // Cancel the in-flight request so a stale response can't clobber newer state.
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     if (reset) {
       setPhotos([]);
-      setPage(1);
+      pageRef.current = 1;
       setHasMore(true);
-      setTotal(0);
-      loadedPagesRef.current.clear();
     }
-    const fullQuery = query.trim() ? `wallpapers ${query.trim()}` : "wallpapers";
-    queryRef.current = fullQuery;
-
+    const fullQuery = q.trim() ? `wallpapers ${q.trim()}` : "wallpapers";
+    setQuery(q.trim());
     setLoading(true);
     setError(null);
 
     try {
-      const currentPage = pageOverride ?? (reset ? 1 : page);
-      // Read at call time: setOrientation + immediate search() in same event
-      // would otherwise fire with the stale render-time value.
+      // Read at call time: setOrientation + immediate search() in the same
+      // event would otherwise fire with the stale render-time value.
+      const orientation = useSettingsStore.getState().orientation ?? undefined;
       const result = await searchPhotos(
         fullQuery,
-        currentPage,
+        pageRef.current,
         PER_PAGE,
-        useSettingsStore.getState().orientation ?? undefined,
+        orientation,
+        controller.signal,
       );
 
       if (result.error) {
-        const msg = typeof result.error === "string" ? result.error : JSON.stringify(result.error);
-        throw new Error(msg);
+        throw new Error(
+          typeof result.error === "string" ? result.error : JSON.stringify(result.error),
+        );
       }
 
       const data = result.data!;
-
-      if (reset) {
-        setPhotos(data.results);
-      } else {
-        setPhotos((prev) => [...prev, ...data.results]);
-      }
-      setTotal(data.total);
-      setHasMore(currentPage < data.total_pages);
-      loadedPagesRef.current.add(currentPage);
+      setPhotos((prev) => (reset ? data.results : [...prev, ...data.results]));
+      setHasMore(pageRef.current < data.total_pages);
+      pageRef.current++;
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      console.error("[useUnsplash] search error:", msg);
-      setError(msg || "Failed to search photos");
+      if (!controller.signal.aborted) {
+        setError(e instanceof Error ? e.message : "Failed to search photos");
+      }
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) setLoading(false);
     }
-  }, [page]);
-
-  searchRef.current = search;
-
-  const loadMore = useCallback(async () => {
-    if (loading || !hasMore || !searchRef.current) return;
-    setPage((p) => p + 1);
-    await searchRef.current(queryRef.current, false, page + 1);
-  }, [loading, hasMore, page]);
-
-  const resetSearch = useCallback(() => {
-    if (!searchRef.current) return;
-    setPage(1);
-    loadedPagesRef.current.clear();
-    searchRef.current("", true);
   }, []);
 
-  return { photos, loading, error, total, hasMore, search, loadMore, resetSearch };
-}
-
-export function useTopicPhotos(topicSlug: string) {
-  const [photos, setPhotos] = useState<UnsplashPhoto[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
-
-  const loadMore = useCallback(async () => {
+  const loadMore = useCallback(() => {
     if (loading || !hasMore) return;
-    setLoading(true);
-    setError(null);
-    setPage((p) => p + 1);
+    search(query, false);
+  }, [query, loading, hasMore, search]);
 
-    try {
-      const result = await searchPhotos(topicSlug, page + 1, PER_PAGE);
-
-      if (result.error) {
-        const msg = typeof result.error === "string" ? result.error : JSON.stringify(result.error);
-        throw new Error(msg);
-      }
-
-      const data = result.data!;
-      setPhotos((prev) => [...prev, ...data.results]);
-      setHasMore(data.results.length === PER_PAGE);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load topic photos");
-    } finally {
-      setLoading(false);
-    }
-  }, [loading, hasMore, page, topicSlug]);
-
-  return { photos, loading, error, hasMore, loadMore };
+  return { photos, loading, error, hasMore, query, search, loadMore };
 }
